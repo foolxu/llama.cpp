@@ -34,7 +34,16 @@
 #include <cstring>
 #include <atomic>
 #include <unordered_set>
+#ifdef _MSC_VER
+#include <process.h>
+#include <io.h>
+#ifndef F_OK
+#define F_OK 0
+#endif
+#define access _access
+#else
 #include <unistd.h>
+#endif
 #include <initializer_list>
 
 // the weight scale forms that the fused gate/up/GLU kernels apply: per-tensor or per-expert, NVFP4 (mmvq/mmq) or F8 (mmvf)

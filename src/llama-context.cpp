@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -496,7 +497,11 @@ llama_context::llama_context(
         // -sm tensor tg128 73.4 -> 83.9 t/s, pp512 -4%; found by wispoffates). Dense models keep the single-threaded one (its
         // matmul-overlapped prefill exchange wins there). An explicit GGML_META_THREADS wins.
         if (model.moe_lru_slots() > 0 || hparams.n_expert > 0) {
+#ifdef _MSC_VER
+            if (std::getenv("GGML_META_THREADS") == nullptr) { _putenv_s("GGML_META_THREADS", "1"); }
+#else
             setenv("GGML_META_THREADS", "1", /*overwrite =*/ 0);
+#endif
         }
         // GPU backends
         for (const auto & dev : model.devices) {

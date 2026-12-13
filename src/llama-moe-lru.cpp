@@ -15,6 +15,9 @@
 #include <unordered_map>
 #include <map>
 #include <stdexcept>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 #include <chrono>
 #include <atomic>
 #include <cmath>
@@ -827,7 +830,9 @@ void llama_moe_lru::host_init(ggml_backend_buffer_type_t host_buft, int64_t n_em
 }
 
 static inline void llama_moe_lru_pause() {
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(_MSC_VER)
+    _mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
     __builtin_ia32_pause();
 #endif
 }

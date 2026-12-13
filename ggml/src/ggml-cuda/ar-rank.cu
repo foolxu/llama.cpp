@@ -3,7 +3,16 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#ifdef _MSC_VER
+#include <process.h>
+#include <io.h>
+#ifndef F_OK
+#define F_OK 0
+#endif
+#define access _access
+#else
 #include <unistd.h>
+#endif
 #include <vector>
 
 // p100-series: two-GPU AllReduce launched PER DEVICE, for the meta backend's threaded dispatch (one host thread per device).

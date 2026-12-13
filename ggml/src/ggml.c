@@ -4121,7 +4121,11 @@ int32_t ggml_knob_i32(const char * name, int32_t def) {
         if (now - last_check > 50000) {
             last_check = now;
             struct stat st;
+#ifdef _MSC_VER
+            const int64_t mt = stat(path, &st) == 0 ? (int64_t) st.st_mtime*1000000000LL : -2;
+#else
             const int64_t mt = stat(path, &st) == 0 ? (int64_t) st.st_mtime*1000000000LL + (int64_t) st.st_mtim.tv_nsec : -2;
+#endif
             if (mt != last_mtime) {
                 last_mtime = mt;
                 text[0] = 0;

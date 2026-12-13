@@ -92,7 +92,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#ifndef _MSC_VER
 #include <unistd.h>
+#endif
 #include <charconv>
 #include <cinttypes>
 #include <condition_variable>
