@@ -1,0 +1,123 @@
+# foolxu/llama.cpp 源码自验证流水线（纯编译，不发 Release）
+# 目的：验证已把 4 类 MSVC 补丁固化进源码的 fork，能否在 windows-2022 + CUDA 12.4 + sm_60 下完整编译。
+# 与上游自带的所有 CI 并存，仅 workflow_dispatch 手动触发，不会自动运行。
+# 关键：本 workflow 不含任何打包 / upload-artifact / 发布 Release 步骤，permissions 仅 read。
+name: 编译验证 fork 源码（Windows/MSVC，纯编译）
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+
+    steps:
+      # ------------------------------------------------------------------
+      # 1. 拉取本仓库自身源码（补丁已固化在源码里，无需任何动态 patch）
+      # ------------------------------------------------------------------
+      - name: 拉取本仓库源码
+        uses: actions/checkout@v4
+        with:
+          ref: p100-optimizations
+          path: llama-src
+
+      - name: 确认源码已含 MSVC 修复标记
+        shell: pwsh
+        run: |
+          # 仅做读取核对，不修改任何文件；缺任一标记即说明源码未固化补丁
+          $checks = @(
+            @{ f = "llama-src\ggml\src\ggml.c";                   pat = "_MSC_VER";           label = "ggml.c st_mtim guard" },
+            @{ f = "llama-src\ggml\src\ggml-cuda\ar-rank.cu";     pat = "process.h";          label = "ar-rank.cu unistd guard" },
+            @{ f = "llama-src\ggml\src\ggml-cuda\fusion.cu";      pat = "_access";            label = "fusion.cu unistd guard" },
+            @{ f = "llama-src\src\llama-context.cpp";            pat = "_putenv_s";          label = "llama-context.cpp setenv guard" },
+            @{ f = "llama-src\src\llama-moe-lru.cpp";            pat = "_mm_pause";          label = "llama-moe-lru.cpp pause guard" }
+          )
+          $allOk = $true
+          foreach ($c in $checks) {
+            if ((Test-Path $c.f) -and (Get-Content $c.f -Raw).Contains($c.pat)) {
+              Write-Host ("[OK]   " + $c.label)
+            } else {
+              Write-Host ("[MISS] " + $c.label)
+              $allOk = $false
+            }
+          }
+          if (-not $allOk) { throw "源码缺少预期的 MSVC 修复标记，请检查分支" }
+
+      # ------------------------------------------------------------------
+      # 2. 安装 CUDA Toolkit 12.4（与之前验证成功的工具链一致）
+      # ------------------------------------------------------------------
+      - name: 安装 CUDA Toolkit 12.4
+        uses: Jimver/cuda-toolkit@v0.2.36
+        id: cuda
+        with:
+          cuda: '12.4.0'
+          method: local
+
+      - name: 显示 CUDA 版本
+        shell: pwsh
+        run: nvcc --version
+
+      - name: 修补 CUDA 编译器版本检查
+        shell: pwsh
+        run: |
+          $hc = Join-Path $env:CUDA_PATH "include\crt\host_config.h"
+          if (Test-Path $hc) {
+            (Get-Content $hc -Raw) -replace '_MSC_VER >= 1940', '_MSC_VER >= 9999' | Set-Content $hc
+            Write-Host "已修补 host_config.h"
+          } else {
+            Write-Warning "未找到 host_config.h，将依赖 -allow-unsupported-compiler"
+          }
+
+      - name: 配置 MSVC 编译环境
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # ------------------------------------------------------------------
+      # 3. CMake 配置 + 编译（无任何源码改动）
+      # ------------------------------------------------------------------
+      - name: 配置 CMake
+        shell: pwsh
+        run: |
+          cmake -B llama-src/build-opt -G Ninja `
+            -S llama-src `
+            -DGGML_CUDA=ON `
+            -DCMAKE_CUDA_ARCHITECTURES=60 `
+            -DGGML_CUDA_NCCL=OFF `
+            -DLLAMA_CURL=OFF `
+            -DLLAMA_BUILD_TESTS=OFF `
+            -DLLAMA_USE_PREBUILT_UI=OFF `
+            -DLLAMA_BUILD_UI=OFF `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CUDA_FLAGS="-allow-unsupported-compiler"
+
+      - name: 编译 llama.cpp（约 20-30 分钟）
+        shell: pwsh
+        run: cmake --build llama-src/build-opt
+
+      # ------------------------------------------------------------------
+      # 4. 冒烟验证：把 CUDA DLL 放到 exe 同目录，确认能真正启动并打印版本
+      # ------------------------------------------------------------------
+      - name: 冒烟验证
+        shell: pwsh
+        run: |
+          $bin = "llama-src\build-opt\bin"
+          $exe = Join-Path $bin "llama-server.exe"
+          if (-not (Test-Path $exe)) { throw "未找到 llama-server.exe，编译产物异常" }
+
+          # --version 需要同目录有 CUDA 运行库；复制过去以便真实启动
+          $cudaBin = Join-Path $env:CUDA_PATH "bin"
+          foreach ($dll in @('cudart64_12.dll','cublas64_12.dll','cublasLt64_12.dll')) {
+            $src = Join-Path $cudaBin $dll
+            if (Test-Path $src) { Copy-Item $src -Destination $bin -Force }
+          }
+
+          $out = & $exe --version 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          Write-Host ("llama-server.exe --version 退出码: " + $code)
+          if ($out -notmatch "version") { throw "--version 未输出版本信息，启动异常" }
+          if ($code -ne 0) { throw ("--version 退出码非零: " + $code) }
+          Write-Host "=== 冒烟验证通过：exe 可启动且版本信息正常 ==="
